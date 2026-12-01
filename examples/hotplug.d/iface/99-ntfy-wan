@@ -1,0 +1,78 @@
+#!/bin/sh
+# /etc/hotplug.d/iface/99-ntfy-wan
+#
+# Notify via ntfy when the uplink interface comes up.
+#
+# Install on OpenWrt:
+#   mkdir -p /etc/hotplug.d/iface
+#   cp 99-ntfy-wan /etc/hotplug.d/iface/99-ntfy-wan
+#   chmod +x /etc/hotplug.d/iface/99-ntfy-wan
+#
+# By default it notifies on EVERY ifup of the uplink interface.
+# Set NTFY_NOTIFY_ONCE=1 to notify only the first time per boot (lockfile in
+# /tmp, cleared on reboot) -- kept as an example of the lockfile pattern.
+#
+# The uplink interface is detected via /lib/functions/network.sh instead of
+# being hardcoded to "wan".
+#
+# If you use the pingcheck package, a simpler variant is available in
+# examples/pingcheck/online.d/99-ntfy-wan (no interface detection, no ping).
+
+# Ensure standard utilities are found in the (minimal) hotplug environment.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+NTFY_NOTIFY_ONCE="${NTFY_NOTIFY_ONCE:-0}"
+
+[ "$ACTION" = "ifup" ] || exit 0
+
+# Determine the uplink interface dynamically.
+UPLINK=""
+if [ -r /lib/functions/network.sh ]; then
+    . /lib/functions/network.sh
+    network_find_wan UPLINK 2>/dev/null || true
+fi
+[ -z "$UPLINK" ] && UPLINK="wan"
+
+[ "$INTERFACE" = "$UPLINK" ] || exit 0
+
+LOCKFILE="/tmp/ntfy_wan_notified"
+if [ "$NTFY_NOTIFY_ONCE" = "1" ] && [ -f "$LOCKFILE" ]; then
+    exit 0
+fi
+
+[ "$NTFY_NOTIFY_ONCE" = "1" ] && touch "$LOCKFILE"
+
+logger -t ntfy-wan "uplink ($UPLINK) ifup received, scheduling notification"
+
+(
+    # Detach from the hotplug process group / ignore hangup.
+    trap '' HUP
+    # Wait until the internet is actually reachable (max 60 attempts / ~2 min).
+    COUNT=0
+    while ! ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1; do
+        COUNT=$((COUNT + 1))
+        [ "$COUNT" -ge 60 ] && { logger -t ntfy-wan "internet not reachable, aborting"; exit 1; }
+        sleep 2
+    done
+
+    # Optional: get the uplink IP via /lib/functions/network.sh
+    WAN_IP=""
+    if [ -r /lib/functions/network.sh ]; then
+        . /lib/functions/network.sh
+        network_get_ipaddr WAN_IP "$UPLINK" 2>/dev/null || true
+    fi
+
+    host="$(hostname 2>/dev/null || uname -n)"
+    [ -n "$WAN_IP" ] && extra=" (IP: ${WAN_IP})" || extra=""
+
+    if /usr/bin/ntfy -p default -T "openwrt,wan" -H "${host}: WAN UP" \
+            "WAN connection is up${extra}" >/dev/null 2>&1; then
+        logger -t ntfy-wan "notification sent"
+    else
+        logger -t ntfy-wan "notification failed"
+        [ "$NTFY_NOTIFY_ONCE" = "1" ] && rm -f "$LOCKFILE"
+    fi
+) </dev/null >/dev/null 2>&1 &
+
+exit 0

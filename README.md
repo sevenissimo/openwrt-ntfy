@@ -73,6 +73,32 @@ Optional headers:
 # max-time = "10"
 ```
 
+## Example: WAN up notification
+
+A minimal hotplug script that notifies when the uplink comes up is provided in
+`examples/hotplug.d/iface/99-ntfy-wan`.
+
+Install it on the router:
+
+```sh
+mkdir -p /etc/hotplug.d/iface
+cp examples/hotplug.d/iface/99-ntfy-wan /etc/hotplug.d/iface/99-ntfy-wan
+chmod +x /etc/hotplug.d/iface/99-ntfy-wan
+```
+
+It triggers on `ifup` of the uplink interface (detected via
+`/lib/functions/network.sh` instead of being hardcoded to `wan`), waits for
+real internet reachability (ping to 1.1.1.1), and **notifies on every ifup by
+default**. Set `NTFY_NOTIFY_ONCE=1` to notify only the first time per boot
+(lockfile in `/tmp`, cleared on reboot) -- kept as an example of that pattern.
+
+The wait + notification run in the background, because hotplug handlers are
+killed if they block for too long.
+
+If you use the `pingcheck` package, a simpler variant is available in
+`examples/pingcheck/online.d/99-ntfy-wan`: pingcheck only invokes it once
+connectivity is confirmed, so no interface detection or ping wait is needed.
+
 ## Build as OpenWrt package
 
 Place this directory in your feed or buildroot and build:

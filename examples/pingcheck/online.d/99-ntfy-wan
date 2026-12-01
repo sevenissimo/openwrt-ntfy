@@ -1,0 +1,33 @@
+#!/bin/sh
+# /etc/pingcheck/online.d/99-ntfy-wan  (or /etc/hotplug.d/online/99-ntfy-wan)
+#
+# Simpler variant for systems using the pingcheck package: pingcheck only
+# invokes these scripts once connectivity has been confirmed, so there is no
+# need to detect the uplink interface or wait for a ping to succeed.
+#
+# Install (adjust the directory to your pingcheck setup):
+#   mkdir -p /etc/pingcheck/online.d
+#   cp 99-ntfy-wan /etc/pingcheck/online.d/99-ntfy-wan
+#   chmod +x /etc/pingcheck/online.d/99-ntfy-wan
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+host="$(hostname 2>/dev/null || uname -n)"
+
+# Per the official example (br101/pingcheck example-script.sh), pingcheck exports:
+#   ${INTERFACE} -- logical network interface (e.g. wan) which goes online
+#   ${DEVICE}    -- physical device (e.g. eth0) which goes online
+#   ${GLOBAL}    -- global state ONLINE or OFFLINE
+UPLINK="${INTERFACE:-wan}"
+
+WAN_IP=""
+if [ -r /lib/functions/network.sh ]; then
+    . /lib/functions/network.sh
+    network_get_ipaddr WAN_IP "$UPLINK" 2>/dev/null || true
+fi
+
+[ -n "$WAN_IP" ] && extra=" (IP: ${WAN_IP})" || extra=""
+
+/usr/bin/ntfy -p default -T "openwrt,wan" -H "${host}: WAN UP" \
+    "WAN connection is up${extra}" >/dev/null 2>&1
